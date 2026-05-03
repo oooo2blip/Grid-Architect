@@ -50,7 +50,8 @@ class Game:
         self.gold -= cost
         
         new_tile = Tile(tile_type)
-        self.grid.set_tile_with_environment_update(row, col, new_tile)
+        tech_park_range_bonus = self.tech_manager.get_park_range_bonus()
+        self.grid.set_tile_with_environment_update(row, col, new_tile, tech_park_range_bonus)
         self.grid.update_chain_groups()
         
         return True, f"放置了 {new_tile.name}"
@@ -67,8 +68,14 @@ class Game:
         if self.gold < upgrade_cost:
             return False, f"金币不足，升级需要 {upgrade_cost} 金币"
         
+        old_level = tile.level
         self.gold -= upgrade_cost
         tile.upgrade()
+        new_level = tile.level
+        
+        tech_park_range_bonus = self.tech_manager.get_park_range_bonus()
+        self.grid.reapply_tile_environment_effects(row, col, old_level, new_level, tech_park_range_bonus)
+        
         self.grid.update_chain_groups()
         
         return True, f"{tile.name} 升级到 Lv.{tile.level}！"

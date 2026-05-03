@@ -69,6 +69,26 @@ class Grid:
             if self.is_valid_position(nr, nc):
                 adjacent.append((nr, nc))
         return adjacent
+    
+    def _get_positions_in_manhattan_range(self, row: int, col: int, range_: int) -> List[Tuple[int, int]]:
+        positions = []
+        for dr in range(-range_, range_ + 1):
+            for dc in range(-range_, range_ + 1):
+                if dr == 0 and dc == 0:
+                    continue
+                manhattan = abs(dr) + abs(dc)
+                if manhattan <= range_:
+                    nr, nc = row + dr, col + dc
+                    if self.is_valid_position(nr, nc):
+                        positions.append((nr, nc))
+        return positions
+    
+    def _count_adjacent_type(self, row: int, col: int, tile_type: TileType) -> int:
+        count = 0
+        for tile in self.get_adjacent_tiles(row, col):
+            if tile.type == tile_type:
+                count += 1
+        return count
 
     def get_adjacent_tiles(self, row: int, col: int) -> List[Tile]:
         tiles = []
@@ -134,21 +154,50 @@ class Grid:
         self._environment_grid[row][col] = self._clamp_environment(current + delta)
         return True
 
+    def _get_factory_total_impact(self, row: int, col: int, tile: Tile) -> int:
+        adjacent_factories = self._count_adjacent_type(row, col, TileType.FACTORY)
+        base_impact = TILE_CONFIG['factory']['environment_impact']
+        level_multiplier = tile.get_level_multiplier() if tile else 1.0
+        
+        chain_penalty = adjacent_factories * CHAIN_CONFIG['factory_chain_env_penalty']
+        
+        total_impact = int((base_impact + chain_penalty) * level_multiplier)
+        return total_impact
+    
+    def _get_park_range_and_impact(self, row: int, col: int, tile: Tile) -> Tuple[int, int]:
+        if not tile:
+            return 1, TILE_CONFIG['park']['environment_boost']
+        
+        base_boost = TILE_CONFIG['park']['environment_boost']
+        level_multiplier = tile.get_level_multiplier()
+        park_range = tile.get_park_range()
+        
+        total_impact = int(base_boost * level_multiplier)
+        return park_range, total_impact
+    
+    def _update_environments_for_tile(self, row: int, col: int, tile: Tile, 
+                                        tech_park_range_bonus: int = 0,
+                                        is_removal: bool = False):
+        if tile.type == TileType.FACTORY:
+            impact = self._get_factory_total_impact(row, col, tile)
+            if is_removal:
+                impact = -impact
+            for nr, nc in self._get_adjacent_positions(row, col):
+                self._modify_environment(nr, nc, impact)
+        
+        elif tile.type == TileType.PARK:
+            park_range, impact = self._get_park_range_and_impact(row, col, tile)
+            actual_range = park_range + tech_park_range_bonus
+            if is_removal:
+                impact = -impact
+            for nr, nc in self._get_positions_in_manhattan_range(row, col, actual_range):
+                self._modify_environment(nr, nc, impact)
+    
     def _update_adjacent_environments(self, row: int, col: int, tile_type: TileType):
-        from tiles import TileType
-        from config import TILE_CONFIG
-        
-        if tile_type == TileType.FACTORY:
-            impact = TILE_CONFIG['factory']['environment_impact']
-            for nr, nc in self._get_adjacent_positions(row, col):
-                self._modify_environment(nr, nc, impact)
-        
-        elif tile_type == TileType.PARK:
-            impact = TILE_CONFIG['park']['environment_boost']
-            for nr, nc in self._get_adjacent_positions(row, col):
-                self._modify_environment(nr, nc, impact)
+        pass
 
-    def set_tile_with_environment_update(self, row: int, col: int, tile: Tile) -> bool:
+    def set_tile_with_environment_update(self, row: int, col: int, tile: Tile,
+                                        tech_park_range_bonus: int = 0) -> bool:
         if not self.is_valid_position(row, col):
             return False
         
@@ -157,7 +206,22 @@ class Grid:
         
         self._grid[row][col] = tile
         
-        self._update_adjacent_environments(row, col, tile.type)
+        self._update_environments_for_tile(row, col, tile, tech_park_range_bonus)
+        
+        return True
+    
+    def reapply_tile_environment_effects(self, row: int, col: int, 
+                                           old_level: int, new_level: int,
+                                           tech_park_range_bonus: int = 0) -> bool:
+        tile = self.get_tile(row, col)
+        if not tile or tile.is_empty:
+            return False
+        
+        old_tile_simulated = Tile(tile.type, old_level)
+        self._update_environments_for_tile(row, col, old_tile_simulated, 
+                                             tech_park_range_bonus, is_removal=True)
+        
+        self._update_environments_for_tile(row, col, tile, tech_park_range_bonus)
         
         return True
 
