@@ -1,21 +1,27 @@
 from typing import List, Tuple, Optional
 from tiles import Tile, TileType
-from config import GRID_SIZE
+from config import GRID_SIZE, ENVIRONMENT_CONFIG
 
 
 class Grid:
     def __init__(self, size: int = GRID_SIZE):
         self.size = size
         self._grid: List[List[Tile]] = []
+        self._environment_grid: List[List[int]] = []
         self._initialize_grid()
 
     def _initialize_grid(self):
         self._grid = []
+        self._environment_grid = []
+        initial_env = ENVIRONMENT_CONFIG['initial_environment']
         for _ in range(self.size):
             row = []
+            env_row = []
             for _ in range(self.size):
                 row.append(Tile(TileType.EMPTY))
+                env_row.append(initial_env)
             self._grid.append(row)
+            self._environment_grid.append(env_row)
 
     def is_valid_position(self, row: int, col: int) -> bool:
         return 0 <= row < self.size and 0 <= col < self.size
@@ -99,14 +105,58 @@ class Grid:
                     tiles.append((row, col, tile))
         return tiles
 
+    def get_environment(self, row: int, col: int) -> Optional[int]:
+        if not self.is_valid_position(row, col):
+            return None
+        return self._environment_grid[row][col]
+
+    def _clamp_environment(self, value: int) -> int:
+        min_env = ENVIRONMENT_CONFIG['min_environment']
+        max_env = ENVIRONMENT_CONFIG['max_environment']
+        return max(min_env, min(max_env, value))
+
+    def _set_environment(self, row: int, col: int, value: int) -> bool:
+        if not self.is_valid_position(row, col):
+            return False
+        self._environment_grid[row][col] = self._clamp_environment(value)
+        return True
+
+    def _modify_environment(self, row: int, col: int, delta: int) -> bool:
+        if not self.is_valid_position(row, col):
+            return False
+        current = self._environment_grid[row][col]
+        self._environment_grid[row][col] = self._clamp_environment(current + delta)
+        return True
+
+    def _update_adjacent_environments(self, row: int, col: int, tile_type: TileType):
+        from tiles import TileType
+        from config import TILE_CONFIG
+        
+        if tile_type == TileType.FACTORY:
+            impact = TILE_CONFIG['factory']['environment_impact']
+            for nr, nc in self._get_adjacent_positions(row, col):
+                self._modify_environment(nr, nc, impact)
+        
+        elif tile_type == TileType.PARK:
+            impact = TILE_CONFIG['park']['environment_boost']
+            for nr, nc in self._get_adjacent_positions(row, col):
+                self._modify_environment(nr, nc, impact)
+
+    def set_tile_with_environment_update(self, row: int, col: int, tile: Tile) -> bool:
+        if not self.is_valid_position(row, col):
+            return False
+        
+        if not self._grid[row][col].is_empty:
+            return False
+        
+        self._grid[row][col] = tile
+        
+        self._update_adjacent_environments(row, col, tile.type)
+        
+        return True
+
     def calculate_total_production_bonus(self) -> float:
         total_bonus = 0.0
         for row, col, tile in self.get_all_tiles():
             total_bonus += tile.get_production_bonus()
         return total_bonus
-
-    def calculate_total_environment_impact(self) -> int:
-        total_impact = 0
-        for row, col, tile in self.get_all_tiles():
-            total_impact += tile.get_environment_impact()
-        return total_impact
