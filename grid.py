@@ -1,6 +1,6 @@
-from typing import List, Tuple, Optional
+from typing import List, Tuple, Optional, Set, Dict
 from tiles import Tile, TileType
-from config import GRID_SIZE, ENVIRONMENT_CONFIG
+from config import GRID_SIZE, ENVIRONMENT_CONFIG, CHAIN_CONFIG, TILE_CONFIG
 
 
 class Grid:
@@ -8,11 +8,17 @@ class Grid:
         self.size = size
         self._grid: List[List[Tile]] = []
         self._environment_grid: List[List[int]] = []
+        self._chain_groups: Dict[TileType, List[Set[Tuple[int, int]]]] = {}
         self._initialize_grid()
 
     def _initialize_grid(self):
         self._grid = []
         self._environment_grid = []
+        self._chain_groups = {
+            TileType.HOUSE: [],
+            TileType.FACTORY: [],
+            TileType.PARK: [],
+        }
         initial_env = ENVIRONMENT_CONFIG['initial_environment']
         for _ in range(self.size):
             row = []
@@ -155,8 +161,101 @@ class Grid:
         
         return True
 
-    def calculate_total_production_bonus(self) -> float:
+    def calculate_total_production_bonus(self, tech_pollution_reduction: float = 0.0) -> float:
         total_bonus = 0.0
         for row, col, tile in self.get_all_tiles():
-            total_bonus += tile.get_production_bonus()
+            if tile.type == TileType.FACTORY:
+                base_bonus = tile.get_production_bonus()
+                level_mult = tile.get_level_multiplier()
+                chain_bonus = self.get_factory_chain_bonus_at(row, col)
+                total_bonus += base_bonus * level_mult * (1 + chain_bonus)
         return total_bonus
+    
+    def _find_connected_group(self, start_row: int, start_col: int, tile_type: TileType, 
+                              visited: Set[Tuple[int, int]]) -> Set[Tuple[int, int]]:
+        group = set()
+        queue = [(start_row, start_col)]
+        visited.add((start_row, start_col))
+        group.add((start_row, start_col))
+        
+        while queue:
+            row, col = queue.pop(0)
+            for nr, nc in self._get_adjacent_positions(row, col):
+                if (nr, nc) not in visited:
+                    tile = self.get_tile(nr, nc)
+                    if tile and tile.type == tile_type:
+                        visited.add((nr, nc))
+                        group.add((nr, nc))
+                        queue.append((nr, nc))
+        
+        return group
+    
+    def update_chain_groups(self):
+        for tile_type in [TileType.HOUSE, TileType.FACTORY, TileType.PARK]:
+            self._chain_groups[tile_type] = []
+            visited = set()
+            
+            for row in range(self.size):
+                for col in range(self.size):
+                    if (row, col) not in visited:
+                        tile = self.get_tile(row, col)
+                        if tile and tile.type == tile_type:
+                            group = self._find_connected_group(row, col, tile_type, visited)
+                            if len(group) >= CHAIN_CONFIG['min_chain_length']:
+                                self._chain_groups[tile_type].append(group)
+    
+    def get_chain_group_at(self, row: int, col: int, tile_type: TileType) -> Optional[Set[Tuple[int, int]]]:
+        for group in self._chain_groups.get(tile_type, []):
+            if (row, col) in group:
+                return group
+        return None
+    
+    def get_chain_length_at(self, row: int, col: int, tile_type: TileType) -> int:
+        group = self.get_chain_group_at(row, col, tile_type)
+        return len(group) if group else 1
+    
+    def get_house_chain_bonus_at(self, row: int, col: int) -> float:
+        chain_length = self.get_chain_length_at(row, col, TileType.HOUSE)
+        if chain_length >= CHAIN_CONFIG['min_chain_length']:
+            additional = chain_length - 1
+            return additional * CHAIN_CONFIG['house_chain_bonus_per']
+        return 0.0
+    
+    def get_factory_chain_bonus_at(self, row: int, col: int) -> float:
+        chain_length = self.get_chain_length_at(row, col, TileType.FACTORY)
+        if chain_length >= CHAIN_CONFIG['min_chain_length']:
+            additional = chain_length - 1
+            return additional * CHAIN_CONFIG['factory_chain_production_bonus']
+        return 0.0
+    
+    def get_factory_chain_env_penalty_at(self, row: int, col: int) -> int:
+        chain_length = self.get_chain_length_at(row, col, TileType.FACTORY)
+        if chain_length >= CHAIN_CONFIG['min_chain_length']:
+            additional = chain_length - 1
+            return additional * CHAIN_CONFIG['factory_chain_env_penalty']
+        return 0
+    
+    def has_house_park_adjacency(self, row: int, col: int) -> bool:
+        tile = self.get_tile(row, col)
+        if not tile:
+            return False
+        
+        if tile.type == TileType.HOUSE:
+            return self._has_adjacent_type(row, col, TileType.PARK)
+        elif tile.type == TileType.PARK:
+            return self._has_adjacent_type(row, col, TileType.HOUSE)
+        return False
+    
+    def get_all_chained_tiles(self) -> Set[Tuple[int, int]]:
+        chained = set()
+        for tile_type, groups in self._chain_groups.items():
+            for group in groups:
+                chained.update(group)
+        return chained
+    
+    def is_in_chain(self, row: int, col: int) -> bool:
+        tile = self.get_tile(row, col)
+        if not tile or tile.type == TileType.EMPTY:
+            return False
+        group = self.get_chain_group_at(row, col, tile.type)
+        return group is not None
