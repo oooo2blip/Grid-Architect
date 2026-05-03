@@ -19,26 +19,44 @@ class UI:
         self.hovered_button: Optional[TileType] = None
         self._button_rects = {}
 
+    def _load_chinese_font(self, size: int) -> pygame.font.Font:
+        chinese_fonts = [
+            'microsoftyahei',
+            'simhei',
+            'simsun',
+            'msyh',
+            'meiryo',
+        ]
+        
+        for font_name in chinese_fonts:
+            try:
+                font = pygame.font.SysFont(font_name, size)
+                test_surface = font.render("测试", True, (255, 255, 255))
+                return font
+            except:
+                continue
+        
+        try:
+            font = pygame.font.Font(None, size)
+            return font
+        except:
+            return pygame.font.SysFont('arial', size)
+
     def initialize(self):
         pygame.init()
         self.screen = pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT))
         pygame.display.set_caption("Grid Architect - 网格建筑师")
         
-        try:
-            self.font_small = pygame.font.Font(None, 20)
-            self.font_medium = pygame.font.Font(None, 28)
-            self.font_large = pygame.font.Font(None, 36)
-        except:
-            self.font_small = pygame.font.SysFont('arial', 20)
-            self.font_medium = pygame.font.SysFont('arial', 28)
-            self.font_large = pygame.font.SysFont('arial', 36)
+        self.font_small = self._load_chinese_font(20)
+        self.font_medium = self._load_chinese_font(28)
+        self.font_large = self._load_chinese_font(36)
         
         self._init_button_rects()
 
     def _init_button_rects(self):
         button_height = 80
         button_margin = 10
-        start_y = 100
+        start_y = 220
         
         tile_types = [TileType.HOUSE, TileType.FACTORY, TileType.PARK]
         for i, tile_type in enumerate(tile_types):
@@ -170,24 +188,54 @@ class UI:
         self.screen.blit(title_text, (sidebar_x + padding, y))
         self.screen.blit(gold_text, (sidebar_x + padding + 80, y))
 
+    def _get_environment_color(self, env_value: int) -> Tuple[int, int, int]:
+        if env_value >= 70:
+            return (76, 175, 80)
+        elif env_value >= 40:
+            return (255, 193, 7)
+        else:
+            return (244, 67, 54)
+
     def _draw_environment_display(self, sidebar_x: int):
         padding = 15
         y = 70
         
-        status, multiplier = self.game.get_environment_status()
-        env_color = (76, 175, 80) if status == '良好' else (244, 67, 54)
-        
         title_text = self.font_medium.render("环境", True, COLORS['text'])
-        env_text = self.font_medium.render(f"{self.game.environment}", True, env_color)
-        status_text = self.font_small.render(f"状态: {status}", True, env_color)
-        
         self.screen.blit(title_text, (sidebar_x + padding, y))
-        self.screen.blit(env_text, (sidebar_x + padding + 80, y))
-        self.screen.blit(status_text, (sidebar_x + padding, y + 30))
+        
+        if self.hovered_cell:
+            row, col = self.hovered_cell
+            status, multiplier, env_value = self.game.get_environment_status_at(row, col)
+            env_color = self._get_environment_color(env_value)
+            
+            pos_text = self.font_small.render(f"位置: ({row},{col})", True, COLORS['text_dark'])
+            env_text = self.font_medium.render(f"{env_value}", True, env_color)
+            status_text = self.font_small.render(f"状态: {status}", True, env_color)
+            
+            if multiplier < 1.0:
+                penalty_text = self.font_small.render(f"产出: {int(multiplier * 100)}%", True, (244, 67, 54))
+            else:
+                penalty_text = self.font_small.render(f"产出: 100%", True, (76, 175, 80))
+            
+            self.screen.blit(pos_text, (sidebar_x + padding, y + 30))
+            self.screen.blit(env_text, (sidebar_x + padding + 80, y))
+            self.screen.blit(status_text, (sidebar_x + padding, y + 50))
+            self.screen.blit(penalty_text, (sidebar_x + padding, y + 70))
+        else:
+            avg_env = int(self.game.calculate_average_environment())
+            env_color = self._get_environment_color(avg_env)
+            
+            avg_text = self.font_medium.render(f"{avg_env}", True, env_color)
+            hint_text = self.font_small.render("(平均环境)", True, COLORS['text_dark'])
+            hint2_text = self.font_small.render("悬停格子查看详情", True, COLORS['text_dark'])
+            
+            self.screen.blit(avg_text, (sidebar_x + padding + 80, y))
+            self.screen.blit(hint_text, (sidebar_x + padding, y + 30))
+            self.screen.blit(hint2_text, (sidebar_x + padding, y + 50))
 
     def _draw_income_preview(self, sidebar_x: int):
         padding = 15
-        y = 130
+        y = 160
         
         next_income = self.game.calculate_next_tick_income()
         

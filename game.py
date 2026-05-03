@@ -12,7 +12,6 @@ class Game:
     def __init__(self):
         self.grid = Grid(GRID_SIZE)
         self.gold = INITIAL_GOLD
-        self.environment = ENVIRONMENT_CONFIG['initial_environment']
         self.tick_count = 0
         self.selected_tile_type: Optional[TileType] = TileType.HOUSE
         self.message: Optional[str] = None
@@ -45,20 +44,23 @@ class Game:
         self.gold -= cost
         
         new_tile = Tile(tile_type)
-        self.grid.set_tile(row, col, new_tile)
-        
-        self._update_environment()
+        self.grid.set_tile_with_environment_update(row, col, new_tile)
         
         return True, f"放置了 {new_tile.name}"
 
-    def _update_environment(self):
-        base_env = ENVIRONMENT_CONFIG['initial_environment']
-        impact = self.grid.calculate_total_environment_impact()
-        self.environment = base_env + impact
+    def get_environment_at(self, row: int, col: int) -> Optional[int]:
+        return self.grid.get_environment(row, col)
+
+    def get_environment_status_at(self, row: int, col: int) -> Tuple[str, float, int]:
+        env = self.get_environment_at(row, col)
+        if env is None:
+            return '未知', 1.0, 0
         
-        min_env = ENVIRONMENT_CONFIG['min_environment']
-        max_env = ENVIRONMENT_CONFIG['max_environment']
-        self.environment = max(min_env, min(max_env, self.environment))
+        threshold = ENVIRONMENT_CONFIG['low_environment_threshold']
+        if env >= threshold:
+            return '良好', 1.0, env
+        else:
+            return '低下', ENVIRONMENT_CONFIG['low_environment_penalty'], env
 
     def _calculate_house_output(self, row: int, col: int, tile: Tile) -> float:
         if tile.type != TileType.HOUSE:
@@ -73,8 +75,8 @@ class Game:
             has_park_neighbor=has_park_neighbor
         )
         
-        if self.environment < ENVIRONMENT_CONFIG['low_environment_threshold']:
-            output *= ENVIRONMENT_CONFIG['low_environment_penalty']
+        _, penalty, _ = self.get_environment_status_at(row, col)
+        output *= penalty
         
         return output
 
@@ -104,12 +106,16 @@ class Game:
             return TILE_CONFIG.get(self.selected_tile_type.value, {}).get('name', '未知')
         return '无'
 
-    def get_environment_status(self) -> Tuple[str, float]:
-        threshold = ENVIRONMENT_CONFIG['low_environment_threshold']
-        if self.environment >= threshold:
-            return '良好', 1.0
-        else:
-            return '低下', ENVIRONMENT_CONFIG['low_environment_penalty']
+    def calculate_average_environment(self) -> float:
+        total = 0
+        count = 0
+        for row in range(GRID_SIZE):
+            for col in range(GRID_SIZE):
+                env = self.get_environment_at(row, col)
+                if env is not None:
+                    total += env
+                    count += 1
+        return total / count if count > 0 else ENVIRONMENT_CONFIG['initial_environment']
 
     def calculate_next_tick_income(self) -> int:
         total = 0.0
